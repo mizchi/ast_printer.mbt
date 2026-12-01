@@ -1,6 +1,6 @@
 name = "mizchi/ast_printer"
 
-version = "0.2.4"
+version = "0.2.5"
 
 import {
   "moonbitlang/parser@0.4.9",

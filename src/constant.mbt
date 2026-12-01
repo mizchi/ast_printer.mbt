@@ -49,6 +49,16 @@ pub fn print_constant(buf : StringBuilder, c : @syntax.Constant) -> Unit {
       buf.write_string(repr)
       buf.write_char('"')
     }
+    Regex(repr) => {
+      buf.write_string("re\"")
+      buf.write_string(repr)
+      buf.write_char('"')
+    }
+    BytesRegex(repr) => {
+      buf.write_string("reb\"")
+      buf.write_string(repr)
+      buf.write_char('"')
+    }
     BigInt(s) => {
       buf.write_string(s)
       buf.write_char('N')

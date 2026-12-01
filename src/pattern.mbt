@@ -35,6 +35,14 @@ pub fn print_pattern(buf : StringBuilder, pat : @syntax.Pattern) -> Unit {
         _ => if is_open { buf.write_string("(..)") }
       }
     }
+    ConstrAny(type_name~, ..) => {
+      print_type_name(buf, type_name)
+      buf.write_string("::_")
+    }
+    ConstrUnknown(type_name~, ..) => {
+      print_type_name(buf, type_name)
+      buf.write_string("::..")
+    }
     Or(pat1~, pat2~, ..) => {
       print_pattern(buf, pat1)
       buf.write_string(" | ")
@@ -103,8 +111,10 @@ pub fn print_pattern(buf : StringBuilder, pat : @syntax.Pattern) -> Unit {
     Range(lhs~, rhs~, kind~, ..) => {
       print_pattern(buf, lhs)
       match kind {
-        Inclusive | InclusiveMissingEqual => buf.write_string("..=")
+        Inclusive | InclusiveMissingEqual => buf.write_string("..<=")
         Exclusive => buf.write_string("..<")
+        InclusiveReverse => buf.write_string(">=..")
+        ExclusiveReverse => buf.write_string(">..")
       }
       print_pattern(buf, rhs)
     }
@@ -112,6 +122,22 @@ pub fn print_pattern(buf : StringBuilder, pat : @syntax.Pattern) -> Unit {
       buf.write_string(binder.name)
       buf.write_char('(')
       print_constr_pat_args(buf, args)
+      buf.write_char(')')
+    }
+    With(pat~, bindings~, ..) => {
+      buf.write_char('(')
+      print_pattern(buf, pat)
+      buf.write_string(" with ")
+      let mut first = true
+      for binding in bindings {
+        if !first {
+          buf.write_string(", ")
+        }
+        first = false
+        buf.write_string(binding.0.name)
+        buf.write_string(" = ")
+        print_expr(buf, binding.1)
+      }
       buf.write_char(')')
     }
   }
@@ -240,7 +266,13 @@ fn print_constructor(buf : StringBuilder, c : @syntax.Constructor) -> Unit {
     Package(pkg) => {
       buf.write_char('@')
       buf.write_string(pkg)
-      buf.write_string("::")
+      buf.write_char('.')
+    }
+    TypeNameWithConstrPackage(type_name~, pkg~) => {
+      print_type_name(buf, type_name)
+      buf.write_string("::@")
+      buf.write_string(pkg)
+      buf.write_char('.')
     }
     NoExtraInfo => ()
   }

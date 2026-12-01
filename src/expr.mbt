@@ -1,6 +1,6 @@
 ///|
 /// Write indentation (tabs)
-fn print_indent(buf : StringBuilder, indent : Int) -> Unit {
+fn print_indent(buf : StringBuilder, indent : Int32) -> Unit {
   for _ in 0..<indent {
     buf.write_char('\t')
   }
@@ -17,7 +17,7 @@ fn long_ident_to_string(id : @syntax.LongIdent) -> String {
 
 ///|
 /// Get operator precedence (higher = binds tighter)
-fn get_precedence(op : String) -> Int {
+fn get_precedence(op : String) -> Int32 {
   // MoonBit operator precedence (based on common conventions)
   match op {
     "||" => 1
@@ -35,7 +35,7 @@ fn get_precedence(op : String) -> Int {
 
 ///|
 /// Check if expression needs parentheses in a binary context
-fn needs_parens(expr : @syntax.Expr, parent_prec : Int) -> Bool {
+fn needs_parens(expr : @syntax.Expr, parent_prec : Int32) -> Bool {
   match expr {
     Infix(op~, ..) =>
       get_precedence(long_ident_to_string(op.name)) < parent_prec
@@ -48,8 +48,8 @@ fn needs_parens(expr : @syntax.Expr, parent_prec : Int) -> Bool {
 fn print_expr_with_prec(
   buf : StringBuilder,
   expr : @syntax.Expr,
-  parent_prec : Int,
-  indent : Int,
+  parent_prec : Int32,
+  indent : Int32,
 ) -> Unit {
   if needs_parens(expr, parent_prec) {
     buf.write_char('(')
@@ -65,7 +65,7 @@ fn print_expr_with_prec(
 pub fn print_expr(
   buf : StringBuilder,
   expr : @syntax.Expr,
-  indent? : Int = 0,
+  indent~ : Int32 = 0,
 ) -> Unit {
   match expr {
     // Literals
@@ -77,6 +77,8 @@ pub fn print_expr(
     Constr(constr~, ..) => print_constructor(buf, constr)
 
     // Collections
+    Array(is_iter=true, ..) | ArraySpread(is_iter=true, ..) =>
+      print_new_expr(buf, expr)
     Array(exprs~, ..) => {
       buf.write_char('[')
       let mut first = true
@@ -121,16 +123,11 @@ pub fn print_expr(
     }
 
     // Operators
-    Apply(func~, args~, attr~, ..) => {
+    Apply(func~, args~, ..) => {
       print_expr(buf, func)
       buf.write_char('(')
       print_arguments(buf, args)
       buf.write_char(')')
-      match attr {
-        NoAttr => ()
-        Exclamation => buf.write_char('!')
-        Question => buf.write_char('?')
-      }
     }
     Infix(op~, lhs~, rhs~, ..) => {
       let prec = get_precedence(long_ident_to_string(op.name))
@@ -253,6 +250,7 @@ pub fn print_expr(
         None => ()
       }
     }
+    For(where_clause=Some(_), ..) => print_new_expr(buf, expr)
     For(binders~, condition~, continue_block~, body~, for_else~, label~, ..) => {
       match label {
         Some(l) => {
@@ -310,7 +308,10 @@ pub fn print_expr(
         None => ()
       }
     }
-    ForEach(binders~, expr~, body~, else_block~, label~, ..) => {
+    ForEach(init~, continue_block~, where_clause~, ..) if !init.is_empty() ||
+      !continue_block.is_empty() ||
+      where_clause is Some(_) => print_new_expr(buf, expr)
+    ForEach(patterns~, expr~, body~, else_block~, label~, ..) => {
       match label {
         Some(l) => {
           buf.write_string(l.name)
@@ -320,15 +321,12 @@ pub fn print_expr(
       }
       buf.write_string("for ")
       let mut first = true
-      for b in binders {
+      for pattern in patterns {
         if !first {
           buf.write_string(", ")
         }
         first = false
-        match b {
-          Some(binder) => buf.write_string(binder.name)
-          None => buf.write_char('_')
-        }
+        print_pattern(buf, pattern)
       }
       buf.write_string(" in ")
       print_expr(buf, expr, indent~)
@@ -350,35 +348,6 @@ pub fn print_expr(
         None => ()
       }
     }
-    Loop(arg~, body~, label~, ..) => {
-      match label {
-        Some(l) => {
-          buf.write_string(l.name)
-          buf.write_string("~ ")
-        }
-        None => ()
-      }
-      buf.write_string("loop ")
-      print_expr(buf, arg, indent~)
-      buf.write_string(" {\n")
-      for c in body {
-        print_indent(buf, indent + 1)
-        print_pattern(buf, c.pattern)
-        match c.guard_ {
-          Some(g) => {
-            buf.write_string(" if ")
-            print_expr(buf, g, indent~)
-          }
-          None => ()
-        }
-        buf.write_string(" => ")
-        print_expr(buf, c.body, indent=indent + 1)
-        buf.write_char('\n')
-      }
-      print_indent(buf, indent)
-      buf.write_char('}')
-    }
-
     // Functions
     Function(func~, ..) =>
       match func.kind {
@@ -449,26 +418,6 @@ pub fn print_expr(
       buf.write_string(" {\n")
       print_expr(buf, func.body)
       buf.write_string("\n}\n")
-      print_expr(buf, body)
-    }
-    LetRec(bindings~, body~, ..) => {
-      for b in bindings {
-        buf.write_string("fn ")
-        buf.write_string(b.0.name)
-        buf.write_char('(')
-        print_parameters(buf, b.1.parameters)
-        buf.write_char(')')
-        match b.1.return_type {
-          Some(t) => {
-            buf.write_string(" -> ")
-            print_type(buf, t)
-          }
-          None => ()
-        }
-        buf.write_string(" {\n")
-        print_expr(buf, b.1.body)
-        buf.write_string("\n}\n")
-      }
       print_expr(buf, body)
     }
     LetAnd(bindings~, body~, ..) => {
@@ -568,21 +517,13 @@ pub fn print_expr(
       buf.write_string("::")
       buf.write_string(method_name.name)
     }
-    DotApply(self~, method_name~, args~, return_self~, attr~, ..) => {
+    DotApply(self~, method_name~, args~, return_self~, ..) => {
       print_expr(buf, self)
-      buf.write_char('.')
+      buf.write_string(if return_self { ".." } else { "." })
       buf.write_string(method_name.name)
       buf.write_char('(')
       print_arguments(buf, args)
       buf.write_char(')')
-      match attr {
-        NoAttr => ()
-        Exclamation => buf.write_char('!')
-        Question => buf.write_char('?')
-      }
-      if return_self {
-        buf.write_char('.')
-      }
     }
 
     // Mutation and assignment
@@ -712,7 +653,7 @@ pub fn print_expr(
       }
       match try_else {
         Some(cases) => {
-          buf.write_string(" else {\n")
+          buf.write_string(" noraise {\n")
           for c in cases {
             buf.write_string("  ")
             print_pattern(buf, c.pattern)
@@ -725,17 +666,14 @@ pub fn print_expr(
         None => ()
       }
     }
-    TryOperator(body~, kind~, ..) => {
-      match kind {
-        Question => buf.write_string("try? ")
-        Exclamation => buf.write_string("try! ")
-      }
+    TryOperator(body~, ..) => {
+      buf.write_string("try! ")
       print_expr(buf, body)
     }
 
     // Guard
-    Guard(cond~, otherwise~, body~, ..) => {
-      buf.write_string("guard ")
+    Guard(cond~, otherwise~, body~, exclamation~, ..) => {
+      buf.write_string(if exclamation { "guard! " } else { "guard " })
       print_expr(buf, cond)
       match otherwise {
         Some(e) => {
@@ -838,44 +776,9 @@ pub fn print_expr(
         }
       }
 
-    // LexMatch
-    LexMatch(strategy~, expr~, cases~, ..) => {
-      buf.write_string("lexmatch ")
-      match strategy {
-        Some(s) => {
-          buf.write_string("using ")
-          buf.write_string(s.name)
-          buf.write_char(' ')
-        }
-        None => ()
-      }
-      print_expr(buf, expr)
-      buf.write_string(" {\n")
-      for c in cases {
-        buf.write_string("  ")
-        print_lex_top_patterns(buf, c.pat)
-        buf.write_string(" => ")
-        print_expr(buf, c.body)
-        buf.write_char('\n')
-      }
-      buf.write_char('}')
-    }
-    IsLexMatch(expr~, strategy~, pat~, ..) => {
-      print_expr(buf, expr)
-      buf.write_string(" lexmatch")
-      match strategy {
-        Some(s) => {
-          buf.write_char('?')
-          buf.write_char(' ')
-          buf.write_string(s.name)
-        }
-        None => buf.write_char('?')
-      }
-      buf.write_char(' ')
-      print_lex_top_patterns(buf, pat)
-    }
     // StaticAssert is compiler-generated, just print the body
     StaticAssert(body~, ..) => print_expr(buf, body)
+    _ => print_new_expr(buf, expr)
   }
 }
 
@@ -921,69 +824,21 @@ fn print_arguments(
 }
 
 ///|
-fn print_lex_top_patterns(
-  buf : StringBuilder,
-  pats : @list.List[@syntax.LexTopPattern],
-) -> Unit {
-  let mut first = true
-  for p in pats {
-    if !first {
-      buf.write_char(' ')
-    }
-    first = false
-    print_lex_top_pattern(buf, p)
+// The parser formatter prints expressions as the body of a synthetic init block.
+fn print_new_expr(buf : StringBuilder, expr : @syntax.Expr) -> Unit {
+  let wrapper = @syntax.Impl::TopExpr(
+    expr~,
+    is_main=false,
+    is_async=None,
+    loc=expr.loc(),
+  )
+  let source = @fmt.impls_to_string(@list.singleton(wrapper)).trim()
+  guard source.strip_prefix("fn init") is Some(block) else {
+    abort("Expected the parser formatter to produce an init block")
   }
-}
-
-///|
-fn print_lex_top_pattern(
-  buf : StringBuilder,
-  pat : @syntax.LexTopPattern,
-) -> Unit {
-  match pat {
-    Pattern(lex_pat) => print_lex_pattern(buf, lex_pat)
-    Binder(b) => buf.write_string(b.name)
-    Wildcard(..) => buf.write_char('_')
+  guard block.trim().strip_prefix("{") is Some(body) &&
+    body.strip_suffix("}") is Some(body) else {
+    abort("Expected a parser formatter block body")
   }
-}
-
-///|
-fn print_lex_pattern(buf : StringBuilder, pat : @syntax.LexPattern) -> Unit {
-  match pat {
-    Regex(lit~, ..) => {
-      buf.write_char('/')
-      buf.write_string(lit)
-      buf.write_char('/')
-    }
-    RegexInterp(elems~, ..) => {
-      buf.write_char('/')
-      for e in elems {
-        match e {
-          Literal(repr~, ..) => buf.write_string(repr)
-          Expr(expr~, ..) => {
-            buf.write_string("\\{")
-            print_expr(buf, expr)
-            buf.write_char('}')
-          }
-          Source(_) => ()
-        }
-      }
-      buf.write_char('/')
-    }
-    Alias(pat~, binder~, ..) => {
-      print_lex_pattern(buf, pat)
-      buf.write_string(" as ")
-      buf.write_string(binder.name)
-    }
-    Sequence(pats~, ..) => {
-      let mut first = true
-      for p in pats {
-        if !first {
-          buf.write_char(' ')
-        }
-        first = false
-        print_lex_pattern(buf, p)
-      }
-    }
-  }
+  buf.write_stringview(body.trim())
 }

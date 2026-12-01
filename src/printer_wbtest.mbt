@@ -280,8 +280,36 @@ test "roundtrip: record pattern" {
 test "roundtrip: generic function" {
   assert_roundtrip(
     (
-      #|fn identity[T](x : T) -> T {
+      #|fn[T] identity(x : T) -> T {
       #|  x
+      #|}
+    ),
+  )
+}
+
+///|
+test "roundtrip: byte regex and cascade" {
+  assert_roundtrip(
+    (
+      #|fn parse_token(input : Bytes) -> Bool {
+      #|  input =~ reb"[0-9]+"
+      #|}
+      #|fn collect(values : Array[Int]) -> Array[Int] {
+      #|  values..push(1)
+      #|}
+    ),
+  )
+}
+
+///|
+test "roundtrip: lexmatch with a byte regex" {
+  assert_roundtrip(
+    (
+      #|fn lex(input : Bytes) -> Int {
+      #|  lexmatch input {
+      #|    reb"[0-9]+" => 1
+      #|    _ => 0
+      #|  }
       #|}
     ),
   )
